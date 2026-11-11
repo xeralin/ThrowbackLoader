@@ -21,7 +21,7 @@
 
 **Building**
 
-You need CMake, Ninja, zip and the mingw-w64 cross-compiler.
+You need Rust with the `x86_64-pc-windows-msvc` target and zip.
 
 ```sh
 git clone https://github.com/xeralin/ThrowbackLoader.git

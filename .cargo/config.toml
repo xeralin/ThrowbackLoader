@@ -1,0 +1,6 @@
+[build]
+target = "x86_64-pc-windows-msvc"
+
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
+rustflags = ["-C", "link-arg=/NODEFAULTLIB", "-C", "link-arg=/DEBUG:NONE", "-C", "link-arg=/Brepro"]

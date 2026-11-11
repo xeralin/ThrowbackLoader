@@ -7,13 +7,18 @@ on:
 permissions:
   contents: write
 
+env:
+  RUST_VERSION: "1.98.1"
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Install build deps
-        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-win32 ninja-build zip
+      - name: Install Rust
+        run: |
+          rustup toolchain install $RUST_VERSION --profile minimal --no-self-update --target x86_64-pc-windows-msvc
+          rustup default $RUST_VERSION
       - name: Build release zip
         run: bash build.sh
       - name: Create draft release with zip
@@ -22,4 +27,4 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
             gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --notes ""
-          gh release upload "$GITHUB_REF_NAME" "ThrowbackLoader-${GITHUB_REF_NAME#v}.zip" --clobber
+          gh release upload "$GITHUB_REF_NAME" "target/ThrowbackLoader-${GITHUB_REF_NAME#v}.zip" --clobber

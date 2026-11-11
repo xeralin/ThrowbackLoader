@@ -1,3 +1,0 @@
-EXPORTS
-    GetDefaultArgsString
-    ?GetDefaultArgsString@DefaultArgs@@YAPEBDXZ = GetDefaultArgsString

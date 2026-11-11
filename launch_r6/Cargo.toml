@@ -1,0 +1,11 @@
+[package]
+name = "launch_r6"
+edition.workspace = true
+
+[[bin]]
+name = "LaunchR6"
+path = "src/main.rs"
+
+[dependencies]
+common.workspace = true
+windows-sys.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "uplay_r1"
+edition.workspace = true
+
+[lib]
+name = "uplay_r1_loader64"
+crate-type = ["cdylib"]
+
+[dependencies]
+common.workspace = true
+windows-sys.workspace = true
