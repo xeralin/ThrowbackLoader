@@ -3,8 +3,11 @@
     <source media="(prefers-color-scheme: dark)" srcset=".github/night.svg">
     <img alt="Throwback Loader" src=".github/day.svg" height="42">
   </picture> <br>
-  It launches any older season of Rainbow Six Siege. This is a further development of https://github.com/lungu19/ThrowbackLoader. Not affiliated with, endorsed by, or sponsored by Ubisoft.
+  It launches any older season of Rainbow Six Siege. This is a further development of https://github.com/lungu19/ThrowbackLoader. Not affiliated with or endorsed by Ubisoft.
 </p>
+
+> [!WARNING]
+> You must own Rainbow Six Siege. Pirated copies are not supported.
 
 **Installation**
 
