@@ -32,6 +32,12 @@ cd ThrowbackLoader
 bash build.sh
 ```
 
+**Credits**
+
+- The Uplay R1 emulation is based on [ColdPlay_Uplay](https://github.com/Rat431/ColdPlay_Uplay) by Rat431, with help from Zer0Bytes
+- The Uplay R2 emulation is based on Goldberg uplay r2 by Mr_Goldberg
+- Releases include `steam_api64.dll` from the [Goldberg Steam Emulator](https://gitlab.com/Mr_Goldberg/goldberg_emulator) (LGPL-3.0)
+
 <p>
   <a href="https://github.com/xeralin/ThrowbackLoader/releases/latest"><img alt="latest release" src="https://img.shields.io/github/v/release/xeralin/ThrowbackLoader?style=flat&color=c0152a" /></a>
   <a href="https://github.com/xeralin/ThrowbackLoader/releases"><img alt="downloads" src="https://img.shields.io/github/downloads/xeralin/ThrowbackLoader/total?style=flat&color=c0152a" /></a>
