@@ -26,11 +26,13 @@ use windows_sys::core::PCSTR;
 use windows_sys::{s, w};
 
 const BRIDGED_TIMESTAMPS: [u32; 4] = [0x5654d137, 0x56a7e86f, 0x5728f897, 0x57c9b536];
+const VPN_NAMES: [&[u8]; 2] = [b"throwback", b"radmin"];
 const ADAPTER_BUFFER_BYTES: u32 = 32 * 1024;
 const ADAPTER_ATTEMPTS: u32 = 3;
 const SLOT_BYTES: usize = 48;
 const TRAMPOLINE_OFFSET: usize = 16;
-const PUSH_RBP_R15_R14: [u8; 5] = [0x55, 0x41, 0x57, 0x41, 0x56];
+const JUMP_BYTES: usize = 5;
+const PROLOGUE_BYTES: usize = 12;
 
 #[repr(C, packed)]
 struct Unaligned<T>(T);
@@ -101,22 +103,39 @@ unsafe fn install_hooks() {
     }
 }
 
+fn prologue(code: &[u8]) -> Option<usize> {
+    let mut length = 0;
+    while length < JUMP_BYTES {
+        length += match code.get(length..)? {
+            [0x50..=0x57, ..] => 1,
+            [0x40 | 0x41, 0x50..=0x57, ..] => 2,
+            [0x48, 0x8B, 0xC4, ..] | [0x4C, 0x8B, 0xDC, ..] => 3,
+            [0x48 | 0x4C, 0x89, modrm, _, ..] if modrm & 0xC7 == 0x40 => 4,
+            [0x49 | 0x4D, 0x89, modrm, _, ..] if modrm & 0xC7 == 0x43 => 4,
+            [0x48 | 0x4C, 0x89, modrm, 0x24, _, ..] if modrm & 0xC7 == 0x44 => 5,
+            [0x48, 0x83, 0xEC, _, ..] => 4,
+            [0x48, 0x81, 0xEC, _, _, _, _, ..] => 7,
+            _ => return None,
+        };
+    }
+    Some(length)
+}
+
 unsafe fn install_hook(
     module: HMODULE,
     name: PCSTR,
     detour: *const c_void,
     original: &AtomicPtr<c_void>,
 ) {
-    let length = PUSH_RBP_R15_R14.len();
     let mut protection = 0;
     unsafe {
         let Some(target) = GetProcAddress(module, name) else {
             return;
         };
         let target = target as *mut u8;
-        if from_raw_parts(target, length) != PUSH_RBP_R15_R14 {
+        let Some(length) = prologue(from_raw_parts(target, PROLOGUE_BYTES)) else {
             return;
-        }
+        };
         let slot = allocate_near(module, SLOT_BYTES);
         if slot.is_null() {
             return;
@@ -128,17 +147,17 @@ unsafe fn install_hook(
         VirtualProtect(slot.cast(), SLOT_BYTES, PAGE_EXECUTE_READ, &mut protection);
         FlushInstructionCache(GetCurrentProcess(), slot.cast(), SLOT_BYTES);
         original.store(trampoline.cast(), Relaxed);
-        let displacement = (slot as isize - target.add(length) as isize) as i32;
+        let displacement = (slot as isize - target.add(JUMP_BYTES) as isize) as i32;
         VirtualProtect(
             target.cast(),
-            length,
+            JUMP_BYTES,
             PAGE_EXECUTE_READWRITE,
             &mut protection,
         );
         target.write(0xE9);
         target.add(1).cast::<i32>().write_unaligned(displacement);
-        VirtualProtect(target.cast(), length, protection, &mut protection);
-        FlushInstructionCache(GetCurrentProcess(), target.cast(), length);
+        VirtualProtect(target.cast(), JUMP_BYTES, protection, &mut protection);
+        FlushInstructionCache(GetCurrentProcess(), target.cast(), JUMP_BYTES);
     }
 }
 
@@ -192,16 +211,16 @@ unsafe fn original<F: Copy>(slot: &AtomicPtr<c_void>) -> F {
     unsafe { transmute_copy(&slot.load(Relaxed)) }
 }
 
-unsafe fn is_radmin(name: *const u16) -> bool {
+unsafe fn is_vpn(name: *const u16, vpn: &[u8]) -> bool {
     let unit = |at| unsafe { name.add(at).read_unaligned() };
     (0..).take_while(|&at| unit(at) != 0).any(|start| {
-        b"radmin".iter().enumerate().all(|(offset, letter)| {
+        vpn.iter().enumerate().all(|(offset, letter)| {
             u8::try_from(unit(start + offset)).is_ok_and(|unit| unit.eq_ignore_ascii_case(letter))
         })
     })
 }
 
-unsafe fn radmin_ip() -> u32 {
+unsafe fn vpn_ip() -> u32 {
     let list_adapters: ListAdapters = unsafe { original(&LIST_ADAPTERS) };
     let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
     let mut size = ADAPTER_BUFFER_BYTES;
@@ -210,26 +229,29 @@ unsafe fn radmin_ip() -> u32 {
         let list = buffer.as_mut_ptr().cast();
         match unsafe { list_adapters(AF_INET as u32, flags, null(), list, &mut size) } {
             ERROR_BUFFER_OVERFLOW => continue,
-            NO_ERROR => return unsafe { first_radmin_address(list.cast()) },
+            NO_ERROR => return unsafe { first_vpn_address(list.cast()) },
             _ => return 0,
         }
     }
     0
 }
 
-unsafe fn first_radmin_address(mut adapter: *const Unaligned<IP_ADAPTER_ADDRESSES_LH>) -> u32 {
+unsafe fn first_vpn_address(list: *const Unaligned<IP_ADAPTER_ADDRESSES_LH>) -> u32 {
     let mut ip = 0;
-    unsafe {
-        while ip == 0 && !adapter.is_null() {
-            let unicast: *const Unaligned<IP_ADAPTER_UNICAST_ADDRESS_LH> =
-                (*adapter).0.FirstUnicastAddress.cast();
-            if (*adapter).0.OperStatus == IfOperStatusUp
-                && !unicast.is_null()
-                && is_radmin((*adapter).0.FriendlyName)
-            {
-                ip = ipv4((*unicast).0.Address.lpSockaddr).read_unaligned();
+    for vpn in VPN_NAMES {
+        let mut adapter = list;
+        unsafe {
+            while ip == 0 && !adapter.is_null() {
+                let unicast: *const Unaligned<IP_ADAPTER_UNICAST_ADDRESS_LH> =
+                    (*adapter).0.FirstUnicastAddress.cast();
+                if (*adapter).0.OperStatus == IfOperStatusUp
+                    && !unicast.is_null()
+                    && is_vpn((*adapter).0.FriendlyName, vpn)
+                {
+                    ip = ipv4((*unicast).0.Address.lpSockaddr).read_unaligned();
+                }
+                adapter = (*adapter).0.Next.cast();
             }
-            adapter = (*adapter).0.Next.cast();
         }
     }
     ip
@@ -260,12 +282,12 @@ unsafe extern "system" fn getaddrinfo_hook(
 ) -> i32 {
     unsafe {
         let error = original::<GetAddrInfo>(&GETADDRINFO)(node, service, hints, result);
-        let radmin = if error == 0 && is_own_host(node) {
-            radmin_ip()
+        let vpn = if error == 0 && is_own_host(node) {
+            vpn_ip()
         } else {
             0
         };
-        if radmin == 0 {
+        if vpn == 0 {
             return error;
         }
         let mut first: *mut u32 = null_mut();
@@ -279,13 +301,13 @@ unsafe extern "system" fn getaddrinfo_hook(
             }
             if first.is_null() {
                 first = address;
-            } else if address.read_unaligned() == radmin {
+            } else if address.read_unaligned() == vpn {
                 address.write_unaligned(first.read_unaligned());
                 break;
             }
         }
         if !first.is_null() {
-            first.write_unaligned(radmin);
+            first.write_unaligned(vpn);
         }
         error
     }
@@ -300,12 +322,12 @@ unsafe extern "system" fn gethostbyname_hook(name: PCSTR) -> *mut HOSTENT {
         }
         let mut slot = (*entry).0.h_addr_list;
         let first = slot.read_unaligned().cast::<u32>();
-        let radmin = if !first.is_null() && is_own_host(name) {
-            radmin_ip()
+        let vpn = if !first.is_null() && is_own_host(name) {
+            vpn_ip()
         } else {
             0
         };
-        if radmin == 0 {
+        if vpn == 0 {
             return host;
         }
         loop {
@@ -314,12 +336,12 @@ unsafe extern "system" fn gethostbyname_hook(name: PCSTR) -> *mut HOSTENT {
             if address.is_null() {
                 break;
             }
-            if address.read_unaligned() == radmin {
+            if address.read_unaligned() == vpn {
                 address.write_unaligned(first.read_unaligned());
                 break;
             }
         }
-        first.write_unaligned(radmin);
+        first.write_unaligned(vpn);
         host
     }
 }
